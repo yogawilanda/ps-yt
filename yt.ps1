@@ -44,6 +44,47 @@ function Get-YtFormat {
     }
 }
 
+function Resolve-MpvCommand {
+    foreach ($name in @("mpv", "mpvnet")) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd -and $cmd.Source) {
+            return $cmd.Source
+        }
+    }
+
+    $candidates = @(
+        "$env:LOCALAPPDATA\Microsoft\WinGet\Links\mpv.exe",
+        "$env:LOCALAPPDATA\Microsoft\WinGet\Links\mpvnet.exe",
+        "$env:ProgramFiles\mpv\mpv.exe",
+        "$env:ProgramFiles(x86)\mpv\mpv.exe",
+        "$env:LOCALAPPDATA\Programs\mpv.net\mpvnet.exe",
+        "$env:ProgramFiles\mpv.net\mpvnet.exe"
+    )
+
+    foreach ($path in $candidates) {
+        if ($path -and (Test-Path $path)) {
+            return $path
+        }
+    }
+
+    return $null
+}
+
+function Invoke-MpvPlayer {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$Arguments
+    )
+
+    $player = Resolve-MpvCommand
+    if (-not $player) {
+        Write-Host "Player (mpv / mpvnet) tidak ditemukan. Buka ulang PowerShell jika baru diinstal via winget, atau pastikan path instalasinya tersedia." -ForegroundColor Red
+        return
+    }
+
+    & $player @Arguments
+}
+
 function yt {
     param(
         [Parameter(Position = 0, ValueFromRemainingArguments = $true)]
@@ -60,8 +101,12 @@ function yt {
     if (-not (Test-Path $plDir)) { New-Item -ItemType Directory -Path $plDir -Force | Out-Null }
 
     $missing = @()
-    if (-not (Get-Command "yt-dlp" -ErrorAction SilentlyContinue)) { $missing += "yt-dlp.yt-dlp" }
-    if (-not (Get-Command "mpv" -ErrorAction SilentlyContinue))    { $missing += "mpv.net" }
+    if (-not (Get-Command "yt-dlp" -ErrorAction SilentlyContinue)) {
+        $missing += "yt-dlp.yt-dlp"
+    }
+    if (-not (Resolve-MpvCommand)) {
+        $missing += "mpv.net"
+    }
 
     if ($missing.Count -gt 0) {
         Write-Host "Missing required tools: $($missing -join ', ')" -ForegroundColor Yellow
@@ -92,10 +137,10 @@ function yt {
             $chosen  = $files[[int]$pick - 1].FullName
             $mode    = Read-Host "[1] Play order  [2] Shuffle loop (Default: 1)"
             $fmt     = Get-YtFormat -Mode "audio" -Preset $Quality
-            $mpvArgs = @("--no-video", "--ytdl-format=$fmt")
+            $mpvArgs = @("--no-video", "--force-window=no", "--ytdl-format=$fmt")
             if ($mode -eq "2") { $mpvArgs += @("--shuffle", "--loop-playlist=inf") }
             $mpvArgs += $chosen
-            mpv @mpvArgs
+            Invoke-MpvPlayer -Arguments $mpvArgs
         }
         return
     }
@@ -103,7 +148,13 @@ function yt {
     if ($WatchLater) {
         $fmt = Get-YtFormat -Mode "audio" -Preset $Quality
         Write-Host "Loading Watch Later via $Browser cookies..." -ForegroundColor DarkGray
-        mpv --no-video --ytdl-format="$fmt" --ytdl-raw-options="cookies-from-browser=$Browser" "https://www.youtube.com/playlist?list=WL"
+        Invoke-MpvPlayer -Arguments @(
+            "--no-video",
+            "--force-window=no",
+            "--ytdl-format=$fmt",
+            "--ytdl-raw-options=cookies-from-browser=$Browser",
+            "https://www.youtube.com/playlist?list=WL"
+        )
         return
     }
 
@@ -167,11 +218,11 @@ function yt {
     switch ($action) {
         "2" {
             $fmt = Get-YtFormat -Mode "audio" -Preset $Quality
-            mpv --no-video --loop-file=inf --ytdl-format="$fmt" $url
+            Invoke-MpvPlayer -Arguments @("--no-video", "--force-window=no", "--loop-file=inf", "--ytdl-format=$fmt", $url)
         }
         "3" {
             $fmt = Get-YtFormat -Mode "video" -Preset $Quality
-            mpv --ytdl-format="$fmt" $url
+            Invoke-MpvPlayer -Arguments @("--ytdl-format=$fmt", $url)
         }
         "4" {
             $plName = Read-Host "Playlist name (e.g. coding, chill)"
@@ -196,7 +247,7 @@ function yt {
         }
         default {
             $fmt = Get-YtFormat -Mode "audio" -Preset $Quality
-            mpv --no-video --ytdl-format="$fmt" $url
+            Invoke-MpvPlayer -Arguments @("--no-video", "--force-window=no", "--ytdl-format=$fmt", $url)
         }
     }
 }
