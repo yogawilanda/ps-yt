@@ -1,4 +1,3 @@
-
 function Get-YtFormat {
     param(
         [ValidateSet("audio", "video")]
@@ -60,7 +59,24 @@ function yt {
     $plDir = "$env:USERPROFILE\Music\yt-playlists"
     if (-not (Test-Path $plDir)) { New-Item -ItemType Directory -Path $plDir -Force | Out-Null }
 
-    # 1. Play saved local playlists
+    $missing = @()
+    if (-not (Get-Command "yt-dlp" -ErrorAction SilentlyContinue)) { $missing += "yt-dlp.yt-dlp" }
+    if (-not (Get-Command "mpv" -ErrorAction SilentlyContinue))    { $missing += "mpv.net" }
+
+    if ($missing.Count -gt 0) {
+        Write-Host "Missing required tools: $($missing -join ', ')" -ForegroundColor Yellow
+        if (Get-Command "winget" -ErrorAction SilentlyContinue) {
+            $install = Read-Host "Install missing tools via winget now? [y/N]"
+            if ($install -match '^(y|yes)$') {
+                foreach ($pkg in $missing) {
+                    winget install --id $pkg -e --accept-source-agreements --accept-package-agreements
+                }
+            }
+        } else {
+            Write-Host "winget not found. Please install yt-dlp and mpv manually." -ForegroundColor Red
+        }
+    }
+
     if ($Playlists) {
         $files = Get-ChildItem $plDir -Filter "*.m3u"
         if (-not $files) {
@@ -73,18 +89,17 @@ function yt {
         }
         $pick = Read-Host "`nSelect playlist number (or q)"
         if ($pick -match '^\d+$' -and [int]$pick -ge 1 -and [int]$pick -le $files.Count) {
-            $chosen = $files[[int]$pick - 1].FullName
-            $mode   = Read-Host "[1] Play order  [2] Shuffle loop (Default: 1)"
-            $fmt    = Get-YtFormat -Mode "audio" -Preset $Quality
-            $args   = @("--no-video", "--ytdl-format=$fmt")
-            if ($mode -eq "2") { $args += @("--shuffle", "--loop-playlist=inf") }
-            $args += $chosen
-            mpv @args
+            $chosen  = $files[[int]$pick - 1].FullName
+            $mode    = Read-Host "[1] Play order  [2] Shuffle loop (Default: 1)"
+            $fmt     = Get-YtFormat -Mode "audio" -Preset $Quality
+            $mpvArgs = @("--no-video", "--ytdl-format=$fmt")
+            if ($mode -eq "2") { $mpvArgs += @("--shuffle", "--loop-playlist=inf") }
+            $mpvArgs += $chosen
+            mpv @mpvArgs
         }
         return
     }
 
-    # 2. Stream Watch Later (requires logged-in browser cookies)
     if ($WatchLater) {
         $fmt = Get-YtFormat -Mode "audio" -Preset $Quality
         Write-Host "Loading Watch Later via $Browser cookies..." -ForegroundColor DarkGray
@@ -92,7 +107,6 @@ function yt {
         return
     }
 
-    # 3. Search YouTube
     $Query = ($QueryParts -join ' ').Trim()
     if (-not $Query) { $Query = Read-Host "Search YouTube" }
     if (-not $Query) { return }
@@ -140,7 +154,6 @@ function yt {
     if (-not $selected) { return }
     $url = "https://www.youtube.com/watch?v=$($selected.Id)"
 
-    # 4. Post-search action menu
     Write-Host "`nSelected: $($selected.Title) [$($selected.Id)]" -ForegroundColor Cyan
     Write-Host "[1] Play audio"
     Write-Host "[2] Play audio (loop)"
